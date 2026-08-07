@@ -1,3 +1,9 @@
+"""Sequence：一条请求序列。
+
+记录请求的 token 序列、KV cache 块表（block_table）以及 prefill / decode
+阶段的状态。num_cached_tokens 与 num_scheduled_tokens 配合实现前缀缓存
+和 chunked prefill。
+"""
 from copy import copy
 from enum import Enum, auto
 from itertools import count
@@ -12,8 +18,8 @@ class SequenceStatus(Enum):
 
 
 class Sequence:
-    block_size = 256
-    counter = count()
+    block_size = 256  # 与 BlockManager 的块大小保持一致
+    counter = count()  # 全局自增的 seq_id
 
     def __init__(self, token_ids: list[int], sampling_params = SamplingParams()):
         self.seq_id = next(Sequence.counter)
@@ -22,10 +28,10 @@ class Sequence:
         self.last_token = token_ids[-1]
         self.num_tokens = len(self.token_ids)
         self.num_prompt_tokens = len(token_ids)
-        self.num_cached_tokens = 0
-        self.num_scheduled_tokens = 0
+        self.num_cached_tokens = 0  # 已命中前缀缓存 / 已写入 KV cache 的 token 数
+        self.num_scheduled_tokens = 0  # 本轮调度要处理的 token 数
         self.is_prefill = True
-        self.block_table = []
+        self.block_table = []  # 该序列占用的 KV cache 块 id 列表
         self.temperature = sampling_params.temperature
         self.max_tokens = sampling_params.max_tokens
         self.ignore_eos = sampling_params.ignore_eos
@@ -69,6 +75,9 @@ class Sequence:
         self.last_token = token_id
         self.num_tokens += 1
 
+    # 这两个方法用于跨进程传输（张量并行时把 sequence 发给各 rank 的 ModelRunner）。
+    # prefill 阶段需要完整的 token 列表来计算注意力，因此传输整个 token_ids；
+    # 进入 decode 后只需要最后一个 token，只传 last_token 即可大幅减小 IPC 数据量。
     def __getstate__(self):
         last_state = self.last_token if not self.is_prefill else self.token_ids
         return (self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens, self.num_scheduled_tokens, self.block_table, last_state)

@@ -1,3 +1,8 @@
+"""RMSNorm 归一化。
+
+forward 支持"残差融合"版本（add_rms_forward）：把残差相加与归一化
+合并为一次 kernel，减少一次读写 hidden states 的开销。
+"""
 import torch
 from torch import nn
 

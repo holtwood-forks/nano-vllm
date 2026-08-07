@@ -13,6 +13,7 @@ def main():
         "introduce yourself",
         "list all prime numbers within 100",
     ]
+    # 套上 chat 模板，带上 generation prompt
     prompts = [
         tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}],

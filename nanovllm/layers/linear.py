@@ -1,3 +1,10 @@
+"""张量并行（TP）线性层集合。
+
+按切分方式区分：ReplicatedLinear 全量复制；ColumnParallelLinear 按列切
+（每 rank 算输出的一部分）；RowParallelLinear 按行切（每 rank 算输入的一部分，
+输出 all_reduce 求和）；QKVParallelLinear 与 MergedColumnParallelLinear
+是在列切基础上把多个权重合并成一个大参数（packing），减少 kernel 次数。
+"""
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -19,10 +26,11 @@ class LinearBase(nn.Module):
         tp_dim: int | None = None,
     ):
         super().__init__()
-        self.tp_dim = tp_dim
+        self.tp_dim = tp_dim  # 沿哪个维度做切分（0=列，1=行）
         self.tp_rank = dist.get_rank()
         self.tp_size = dist.get_world_size()
         self.weight = nn.Parameter(torch.empty(output_size, input_size))
+        # 挂上 weight_loader，让 loader.py 加载权重时能按分片写入
         self.weight.weight_loader = self.weight_loader
         if bias:
             self.bias = nn.Parameter(torch.empty(output_size))
@@ -60,6 +68,7 @@ class ColumnParallelLinear(LinearBase):
         bias: bool = False,
     ):
         tp_size = dist.get_world_size()
+        # 输出维度按 TP 大小切分：每 rank 只保留 output_size/tp_size 列
         super().__init__(input_size, divide(output_size, tp_size), bias, 0)
 
     def weight_loader(self, param: nn.Parameter, loaded_weight: torch.Tensor):
@@ -81,6 +90,7 @@ class MergedColumnParallelLinear(ColumnParallelLinear):
         output_sizes: list[int],
         bias: bool = False,
     ):
+        # 把多个列切权重（如 gate_proj / up_proj）拼成一个参数
         self.output_sizes = output_sizes
         super().__init__(input_size, sum(output_sizes), bias)
 
@@ -108,12 +118,14 @@ class QKVParallelLinear(ColumnParallelLinear):
         self.head_size = head_size
         self.num_heads = divide(total_num_heads, tp_size)
         self.num_kv_heads = divide(total_num_kv_heads, tp_size)
+        # Q/K/V 三段按头数拼成一个输出维度，一次 GEMM 出全部
         output_size = (total_num_heads + 2 * total_num_kv_heads) * self.head_size
         super().__init__(hidden_size, output_size, bias)
 
     def weight_loader(self, param: nn.Parameter, loaded_weight: torch.Tensor, loaded_shard_id: str):
         param_data = param.data
         assert loaded_shard_id in ["q", "k", "v"]
+        # 在合并参数里定位 q/k/v 各自的区间（按本 rank 的头数切分）
         if loaded_shard_id == "q":
             shard_size = self.num_heads * self.head_size
             shard_offset = 0
@@ -137,6 +149,7 @@ class RowParallelLinear(LinearBase):
         bias: bool = False,
     ):
         tp_size = dist.get_world_size()
+        # 输入维度按 TP 大小切分：每 rank 算输出的一部分列，再 all_reduce 求和
         super().__init__(divide(input_size, tp_size), output_size, bias, 1)
 
     def weight_loader(self, param: nn.Parameter, loaded_weight: torch.Tensor):

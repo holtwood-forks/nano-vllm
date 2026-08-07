@@ -1,3 +1,9 @@
+"""调度器。
+
+每个 step 先调度 prefill（新请求），再调度 decode（生成中的请求）。
+支持 chunked prefill（把超长 prefill 拆成多轮）和显存不足时的抢占
+（preempt 释放已分配块，退回 waiting 队列）。
+"""
 from collections import deque
 
 from nanovllm.config import Config
@@ -26,7 +32,7 @@ class Scheduler:
         scheduled_seqs = []
         num_batched_tokens = 0
 
-        # prefill
+        # 阶段一：prefill。优先处理等待中的新请求
         while self.waiting and len(scheduled_seqs) < self.max_num_seqs:
             seq = self.waiting[0]
             remaining = self.max_num_batched_tokens - num_batched_tokens
@@ -39,12 +45,15 @@ class Scheduler:
                 num_tokens = seq.num_tokens - num_cached_blocks * self.block_size
             else:
                 num_tokens = seq.num_tokens - seq.num_cached_tokens
-            if remaining < num_tokens and scheduled_seqs:  # only allow chunked prefill for the first seq
+            # 只允许对排在最前面的序列做 chunked prefill（拆到下一轮），
+            # 避免把整批都切成碎块
+            if remaining < num_tokens and scheduled_seqs:
                 break
             if not seq.block_table:
                 self.block_manager.allocate(seq, num_cached_blocks)
             seq.num_scheduled_tokens = min(num_tokens, remaining)
             num_batched_tokens += seq.num_scheduled_tokens
+            # prefill 全部处理完才转入 running；否则留在 waiting 等下一轮
             if seq.num_cached_tokens + seq.num_scheduled_tokens == seq.num_tokens:
                 seq.status = SequenceStatus.RUNNING
                 self.waiting.popleft()
@@ -54,10 +63,11 @@ class Scheduler:
         if scheduled_seqs:
             return scheduled_seqs, True
 
-        # decode
+        # 阶段二：decode。每轮每个序列只生成 1 个 token
         while self.running and len(scheduled_seqs) < self.max_num_seqs:
             seq = self.running.popleft()
             while not self.block_manager.can_append(seq):
+                # 块不够时抢占其他序列来腾出空间
                 if self.running:
                     self.preempt(self.running.pop())
                 else:
@@ -73,6 +83,7 @@ class Scheduler:
         return scheduled_seqs, False
 
     def preempt(self, seq: Sequence):
+        # 释放该序列的 KV cache 块，退回 waiting 队列头部，后续重算
         seq.status = SequenceStatus.WAITING
         seq.is_prefill = True
         self.block_manager.deallocate(seq)
@@ -83,9 +94,11 @@ class Scheduler:
             self.block_manager.hash_blocks(seq)
             seq.num_cached_tokens += seq.num_scheduled_tokens
             seq.num_scheduled_tokens = 0
+            # chunked prefill 尚未跑完，继续等下一轮
             if is_prefill and seq.num_cached_tokens < seq.num_tokens:
                 continue
             seq.append_token(token_id)
+            # 命中 EOS 或达到 max_tokens 时结束
             if (not seq.ignore_eos and token_id == self.eos) or seq.num_completion_tokens == seq.max_tokens:
                 seq.status = SequenceStatus.FINISHED
                 self.block_manager.deallocate(seq)

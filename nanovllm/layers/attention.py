@@ -1,3 +1,9 @@
+"""注意力层：KV cache 写入 + flash-attn 前向。
+
+K/V 先用 Triton kernel 按 slot_mapping 写入 KV cache，再按阶段选择：
+prefill 用 flash_attn_varlen_func（支持不同序列长度与前缀缓存），
+decode 用 flash_attn_with_kvcache（直接读 cache，每步只算 1 个新位置）。
+"""
 import torch
 from torch import nn
 import triton
@@ -18,6 +24,7 @@ def store_kvcache_kernel(
     slot_mapping_ptr,
     D: tl.constexpr,
 ):
+    # 每个 program 处理一个 token：把它的 K/V 整行拷贝到 cache 的物理槽位
     idx = tl.program_id(0)
     slot = tl.load(slot_mapping_ptr + idx)
     if slot == -1: return
@@ -54,7 +61,7 @@ class Attention(nn.Module):
         self.head_dim = head_dim
         self.scale = scale
         self.num_kv_heads = num_kv_heads
-        self.k_cache = self.v_cache = torch.tensor([])
+        self.k_cache = self.v_cache = torch.tensor([])  # 由 model_runner 挂上对应层的 cache
 
     def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
         context = get_context()
@@ -62,13 +69,13 @@ class Attention(nn.Module):
         if k_cache.numel() and v_cache.numel():
             store_kvcache(k, v, k_cache, v_cache, context.slot_mapping)
         if context.is_prefill:
-            if context.block_tables is not None:    # prefix cache
+            if context.block_tables is not None:    # 前缀缓存：K/V 直接读 cache 里的共享前缀
                 k, v = k_cache, v_cache
             o = flash_attn_varlen_func(q, k, v,
                                        max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
                                        max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
                                        softmax_scale=self.scale, causal=True, block_table=context.block_tables)
-        else:    # decode
+        else:    # decode：每步只用新位置的 Q 与 cache 里的完整 K/V 做注意力
             o = flash_attn_with_kvcache(q.unsqueeze(1), k_cache, v_cache,
                                         cache_seqlens=context.context_lens, block_table=context.block_tables, 
                                         softmax_scale=self.scale, causal=True)

@@ -1,3 +1,4 @@
+"""采样参数。"""
 from dataclasses import dataclass
 
 
@@ -8,4 +9,6 @@ class SamplingParams:
     ignore_eos: bool = False
 
     def __post_init__(self):
+        # 采样器用 Gumbel 技巧实现（见 layers/sampler.py），temperature 必须大于 0，
+        # 因此这里不允许贪心采样（贪心对应的 temperature=0 无法用该技巧表达）。
         assert self.temperature > 1e-10, "greedy sampling is not permitted"

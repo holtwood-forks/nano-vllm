@@ -1,3 +1,8 @@
+"""温度采样。
+
+用 Gumbel 技巧实现：logits 除以温度后加 Gumbel 噪声再取 argmax，
+等价于从 softmax 分布中采样，且无需显式构造分布对象。
+"""
 import torch
 from torch import nn
 

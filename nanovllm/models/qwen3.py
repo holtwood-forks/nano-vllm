@@ -1,3 +1,8 @@
+"""Qwen3 模型结构（含张量并行分片）。
+
+packed_modules_mapping 描述权重合并映射：加载权重时把 q/k/v_proj 写进
+qkv_proj 的对应分片，gate/up_proj 写进 gate_up_proj，由 loader.py 使用。
+"""
 import torch
 from torch import nn
 import torch.distributed as dist
@@ -66,6 +71,7 @@ class Qwen3Attention(nn.Module):
             self.num_kv_heads,
         )
         if not self.qkv_bias:
+            # Qwen3 无 bias 时对 Q/K 各加一层 RMSNorm（QK-Norm）
             self.q_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
             self.k_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
 
@@ -149,6 +155,7 @@ class Qwen3DecoderLayer(nn.Module):
         hidden_states: torch.Tensor,
         residual: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        # 残差流：第一层 residual 为空，之后每层把输入透传给残差
         if residual is None:
             hidden_states, residual = self.input_layernorm(hidden_states), hidden_states
         else:
@@ -199,6 +206,7 @@ class Qwen3ForCausalLM(nn.Module):
         super().__init__()
         self.model = Qwen3Model(config)
         self.lm_head = ParallelLMHead(config.vocab_size, config.hidden_size)
+        # tie_word_embeddings：共享 embedding 与 lm_head 权重
         if config.tie_word_embeddings:
             self.lm_head.weight.data = self.model.embed_tokens.weight.data
 

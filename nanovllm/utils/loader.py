@@ -1,3 +1,8 @@
+"""从 safetensors 文件加载模型权重。
+
+支持 packed_modules_mapping：把原始的独立权重（如 q_proj / gate_proj）
+按映射合并写入合并后的参数（如 qkv_proj / gate_up_proj）的对应分片。
+"""
 import os
 from glob import glob
 import torch

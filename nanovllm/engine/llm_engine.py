@@ -1,3 +1,9 @@
+"""引擎主循环。
+
+负责：组装 Config、启动张量并行（TP）子进程、维护 Scheduler 与 ModelRunner、
+对外提供 generate() 接口。每个 step 执行"调度 -> 前向 -> 后处理"三步，
+直到所有请求结束。
+"""
 import atexit
 from dataclasses import fields
 from time import perf_counter
@@ -15,6 +21,7 @@ from nanovllm.engine.model_runner import ModelRunner
 class LLMEngine:
 
     def __init__(self, model, **kwargs):
+        # 只把 Config 认识的参数传给它，其余 kwargs 直接忽略
         config_fields = {field.name for field in fields(Config)}
         config_kwargs = {k: v for k, v in kwargs.items() if k in config_fields}
         config = Config(model, **config_kwargs)
@@ -22,6 +29,7 @@ class LLMEngine:
         self.ps = []
         self.events = []
         ctx = mp.get_context("spawn")
+        # 张量并行：rank>0 的 ModelRunner 跑在子进程里，通过共享内存接收 rank0 的命令
         for i in range(1, config.tensor_parallel_size):
             event = ctx.Event()
             process = ctx.Process(target=ModelRunner, args=(config, i, event))
@@ -48,6 +56,7 @@ class LLMEngine:
 
     def step(self):
         seqs, is_prefill = self.scheduler.schedule()
+        # num_tokens 用于统计吞吐：prefill 为正（处理了多少 token），decode 为负（处理了几条序列）
         num_tokens = sum(seq.num_scheduled_tokens for seq in seqs) if is_prefill else -len(seqs)
         token_ids = self.model_runner.call("run", seqs, is_prefill)
         self.scheduler.postprocess(seqs, token_ids, is_prefill)

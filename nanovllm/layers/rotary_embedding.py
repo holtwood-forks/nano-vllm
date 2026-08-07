@@ -1,3 +1,8 @@
+"""RoPE 旋转位置编码。
+
+预计算所有位置上的 cos/sin 缓存（形状 [max_pos, 1, 2*head_dim]），
+前向时按 positions 索引即可，避免每个 step 重复计算三角函数。
+"""
 from functools import lru_cache
 import torch
 from torch import nn
@@ -55,5 +60,6 @@ def get_rope(
     max_position: int,
     base: float,
 ):
+    # 同一组参数只构建一次，所有注意力层共享实例
     rotary_emb = RotaryEmbedding(head_size, rotary_dim, max_position, base)
     return rotary_emb

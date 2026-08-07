@@ -1,3 +1,9 @@
+"""全局上下文对象。
+
+CUDA Graph 捕获时所有输入形状必须固定，因此引擎把每次前向的动态形状
+（cu_seqlens、slot_mapping、block_tables 等）先写进这个全局 Context，
+再在 run 前后 set/reset，避免把这些张量作为函数参数传入模型。
+"""
 from dataclasses import dataclass
 import torch
 

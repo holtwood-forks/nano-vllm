@@ -1,3 +1,9 @@
+"""引擎运行配置。
+
+集中管理引擎运行所需的全部参数。其中 kvcache_block_size 表示 KV cache
+的一个块能容纳的 token 数，num_kvcache_blocks 默认 -1 表示按显存自动计算
+（见 model_runner.allocate_kv_cache）。
+"""
 import os
 from dataclasses import dataclass
 from transformers import AutoConfig
