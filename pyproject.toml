@@ -9,7 +9,7 @@ authors = [{ name = "Xingkai Yu" }]
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-description = "a lightweight vLLM implementation built from scratch"
+description = "从零实现的轻量级 vLLM"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "torch>=2.4.0",

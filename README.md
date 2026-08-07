@@ -8,32 +8,34 @@
 
 # Nano-vLLM
 
-A lightweight vLLM implementation built from scratch.
+从零实现的轻量级 vLLM。
 
-## Key Features
+## 核心特性
 
-* 🚀 **Fast offline inference** - Comparable inference speeds to vLLM
-* 📖 **Readable codebase** - Clean implementation in ~ 1,200 lines of Python code
-* ⚡ **Optimization Suite** - Prefix caching, Tensor Parallelism, Torch compilation, CUDA graph, etc.
+* 🚀 **快速离线推理** —— 推理速度与 vLLM 相当
+* 📖 **代码易读** —— 仅约 1200 行 Python 代码，实现干净
+* ⚡ **优化手段齐全** —— 前缀缓存（Prefix Caching）、张量并行（Tensor Parallelism）、Torch 编译（torch.compile）、CUDA Graph 等
 
-## Installation
+## 安装
 
 ```bash
 pip install git+https://github.com/GeeeekExplorer/nano-vllm.git
 ```
 
-## Model Download
+## 模型下载
 
-To download the model weights manually, use the following command:
+如需手动下载模型权重，执行以下命令：
+
 ```bash
 huggingface-cli download --resume-download Qwen/Qwen3-0.6B \
   --local-dir ~/huggingface/Qwen3-0.6B/ \
   --local-dir-use-symlinks False
 ```
 
-## Quick Start
+## 快速开始
 
-See `example.py` for usage. The API mirrors vLLM's interface with minor differences in the `LLM.generate` method:
+用法参见 `example.py`。API 与 vLLM 的接口基本一致，仅 `LLM.generate` 方法略有差异：
+
 ```python
 from nanovllm import LLM, SamplingParams
 llm = LLM("/YOUR/MODEL/PATH", enforce_eager=True, tensor_parallel_size=1)
@@ -43,24 +45,23 @@ outputs = llm.generate(prompts, sampling_params)
 outputs[0]["text"]
 ```
 
-## Benchmark
+## 性能基准
 
-See `bench.py` for benchmark.
+基准测试参见 `bench.py`。
 
-**Test Configuration:**
-- Hardware: RTX 4070 Laptop (8GB)
-- Model: Qwen3-0.6B
-- Total Requests: 256 sequences
-- Input Length: Randomly sampled between 100–1024 tokens
-- Output Length: Randomly sampled between 100–1024 tokens
+**测试配置：**
+- 硬件：RTX 4070 Laptop（8GB 显存）
+- 模型：Qwen3-0.6B
+- 总请求数：256 条序列
+- 输入长度：100–1024 token 随机采样
+- 输出长度：100–1024 token 随机采样
 
-**Performance Results:**
-| Inference Engine | Output Tokens | Time (s) | Throughput (tokens/s) |
-|----------------|-------------|----------|-----------------------|
-| vLLM           | 133,966     | 98.37    | 1361.84               |
-| Nano-vLLM      | 133,966     | 93.41    | 1434.13               |
+**性能结果：**
+| 推理引擎 | 输出 Token 数 | 耗时 (s) | 吞吐 (tokens/s) |
+|---------|-------------|----------|-----------------|
+| vLLM    | 133,966     | 98.37    | 1361.84         |
+| Nano-vLLM | 133,966  | 93.41    | 1434.13         |
 
-
-## Star History
+## Star 历史
 
 [![Star History Chart](https://api.star-history.com/svg?repos=GeeeekExplorer/nano-vllm&type=Date)](https://www.star-history.com/#GeeeekExplorer/nano-vllm&Date)
