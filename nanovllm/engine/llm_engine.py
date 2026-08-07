@@ -1,8 +1,20 @@
-"""引擎主循环。
+"""引擎主循环（离线推理入口）。
 
-负责：组装 Config、启动张量并行（TP）子进程、维护 Scheduler 与 ModelRunner、
-对外提供 generate() 接口。每个 step 执行"调度 -> 前向 -> 后处理"三步，
-直到所有请求结束。
+【整体数据流】
+1. add_request：请求 → tokenize → Sequence 进 waiting 队列；
+2. 每轮 step() 三步走：
+   - scheduler.schedule()    选出本轮要跑的 prefill / decode 序列；
+   - model_runner.run()      拼 batch、前向、采样，返回各序列新 token；
+   - scheduler.postprocess() 追加 token、更新前缀缓存哈希、判定完成/超长；
+3. generate() 循环到所有序列结束，按 seq_id 排序后 decode 输出。
+
+【吞吐度量】prefill 与 decode 分开统计（本实现用 num_tokens 的正负区分）：
+prefill 看"每秒处理多少输入 token"，decode 看"每秒生成多少 token"。
+离线推理 benchmark 通常报告的是 decode 阶段的 tokens/s。
+
+【张量并行（TP）进程模型】tensor_parallel_size > 1 时，rank>0 的执行器
+跑在独立子进程里（spawn），通过共享内存 + 事件做 IPC（见 model_runner）。
+NCCL 负责各 rank 之间的张量通信。
 """
 import atexit
 from dataclasses import fields

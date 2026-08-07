@@ -1,9 +1,22 @@
 """张量并行（TP）线性层集合。
 
-按切分方式区分：ReplicatedLinear 全量复制；ColumnParallelLinear 按列切
-（每 rank 算输出的一部分）；RowParallelLinear 按行切（每 rank 算输入的一部分，
-输出 all_reduce 求和）；QKVParallelLinear 与 MergedColumnParallelLinear
-是在列切基础上把多个权重合并成一个大参数（packing），减少 kernel 次数。
+【为什么做张量并行】单卡显存放不下权重或单卡算力不够时，把权重切到多卡。
+注意与数据并行（DP）区分：DP 是每卡存全量、各算各的 batch；TP 是"一层
+切到多卡并行算"。LLM 推理主要用 TP。
+
+【两种切分 + 一次通信】
+- ColumnParallelLinear（列切）：输出维度按 rank 切，每卡算输出的一部分列，
+  本层无需通信；
+- RowParallelLinear（行切）：输入维度按 rank 切，每卡算部分和，输出需要
+  一次 all_reduce 求和（把各卡的部分结果加起来）。
+两者配对使用（如注意力 qkv 列切 → o_proj 行切），每层恰好一次 all_reduce，
+通信量与 hidden_size 成正比——这也是 TP 扩展有上限、常与序列并行
+（Sequence Parallelism）搭配的原因。
+
+【权重打包（packing）】QKVParallelLinear / MergedColumnParallelLinear
+把多个小权重拼成一个大参数，一次 GEMM 出全部结果，减少 kernel 启动与
+显存搬运。weight_loader 挂在参数上，加载时按"哪一段、哪个 rank 分片"
+写入（见 utils/loader.py 与 models/qwen3.py 的 packed_modules_mapping）。
 """
 import torch
 from torch import nn

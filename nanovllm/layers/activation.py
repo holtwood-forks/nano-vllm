@@ -1,7 +1,9 @@
-"""SiLU 门控激活。
+"""SiLU 门控激活（SwiGLU 的融合实现）。
 
-与 SwiGLU 的 gate 分支融合：输入按最后一个维度对半切开，
-一半过 SiLU，再与另一半逐元素相乘，避免产生中间大张量。
+SwiGLU 的公式是 silu(x·W_gate) ⊙ (x·W_up)：gate 分支过 SiLU 后再与
+up 分支逐元素相乘。这里把两个分支的输出拼接成一个张量传入，按最后一维
+对半切开一次算完，避免产生并遍历两个大中间张量——融合 kernel 是推理
+优化的常见手法：减少中间张量的显存读写，就是减少 HBM 带宽占用。
 """
 import torch
 from torch import nn

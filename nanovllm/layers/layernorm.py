@@ -1,7 +1,13 @@
 """RMSNorm 归一化。
 
-forward 支持"残差融合"版本（add_rms_forward）：把残差相加与归一化
-合并为一次 kernel，减少一次读写 hidden states 的开销。
+【为什么用 RMSNorm】相比 LayerNorm 去掉了"减均值"这一步，只按均方根
+归一化，省一次统计量计算，训练更稳定，是 LLaMA / Qwen 等主流模型的标准
+选择。weight 参数是归一化后的可学习缩放系数。
+
+【残差融合（fused add + norm）】decode 时每个 token 要顺序经过几十层，
+hidden states 每层都要反复读写显存。add_rms_forward 把"残差相加"与
+"归一化"合并进一次 kernel，省掉一遍完整的 HBM 读写，这类融合在
+decode 场景下收益非常可观。
 """
 import torch
 from torch import nn

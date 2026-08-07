@@ -1,4 +1,8 @@
-"""采样参数。"""
+"""采样参数（每条请求可独立指定）。
+
+temperature 必须大于 0：采样器用 Gumbel 技巧实现（见 layers/sampler.py），
+t=0 会除零，因此这里不支持贪心采样（greedy）。
+"""
 from dataclasses import dataclass
 
 

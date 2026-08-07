@@ -1,8 +1,12 @@
 """词表并行的 Embedding 与 LM Head。
 
-VocabParallelEmbedding 把词表按 TP 大小切分，非本 rank 的词元先屏蔽再
-all_reduce 求和；ParallelLMHead 是它的镜像（F.linear 等价于查表），
-prefill 阶段取每条序列最后一个位置，TP 下 rank0 把各 rank 的 logits 拼全。
+【为什么词表要单独并行】词表（vocab）动辄几万到几十万行，embedding 矩阵
+和 lm_head 矩阵占模型参数的一大块，是 TP 切分的重灾区。
+做法（Megatron-LM 提出的标准方案，训练与推理通用）：
+- Embedding：每卡只存 1/tp 词表。非本卡词元先把 id 置 0（落到本卡词表
+  内）再查表，结果按"是否本卡词元"屏蔽后 all_reduce 求和；
+- LM Head：与 Embedding 对称，每卡算出自己词表分片的 logits，rank0
+  gather 后拼成完整 logits 再做采样。
 """
 import torch
 from torch import nn

@@ -1,8 +1,15 @@
-"""Sequence：一条请求序列。
+"""Sequence：一条请求序列（推理引擎的最小调度单元）。
 
-记录请求的 token 序列、KV cache 块表（block_table）以及 prefill / decode
-阶段的状态。num_cached_tokens 与 num_scheduled_tokens 配合实现前缀缓存
-和 chunked prefill。
+【与 PagedAttention 的关系】每个 Sequence 维护一张"块表"（block_table），
+记录它占用的 KV cache 物理块 id。逻辑上序列的 token 是连续的，物理上
+这些块散落在显存各处——这就是 PagedAttention 的"虚拟连续"。
+num_cached_tokens 表示已被 KV cache 缓存/命中的 token 数，
+num_scheduled_tokens 表示本轮调度要处理的 token 数，两者配合实现
+前缀缓存与 chunked prefill。
+
+【跨进程传输】TP 模式下 Sequence 会经 pickle 发给各 rank 的执行器，
+__getstate__/__setstate__ 刻意精简传输内容：prefill 需要完整 token 序列，
+decode 阶段只传最后一个 token，显著降低 IPC 开销。
 """
 from copy import copy
 from enum import Enum, auto

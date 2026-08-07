@@ -1,8 +1,24 @@
-"""调度器。
+"""调度器：连续批处理（Continuous Batching）的落地实现。
 
-每个 step 先调度 prefill（新请求），再调度 decode（生成中的请求）。
-支持 chunked prefill（把超长 prefill 拆成多轮）和显存不足时的抢占
-（preempt 释放已分配块，退回 waiting 队列）。
+【为什么需要调度器】朴素离线推理把整批请求一次性前向完、等最慢的结束
+后再进下一批：慢请求拖住整批、GPU 空转。连续批处理让 GPU 每轮都保持
+满载：新请求（prefill）随时插队、完成的请求随时退出、生成中的请求
+（decode）继续推进。这是 vLLM 相对朴素实现吞吐大幅领先的核心理由。
+
+【prefill 与 decode 分开调度的原因】
+- prefill：一次性处理整个输入，是稠密矩阵乘，算力吃满、每 token 成本高；
+- decode：每步只生成 1 个 token，是小矩阵，延迟敏感、每 token 成本低。
+两者计算特征差异大，混在一起会互相干扰，因此分两个阶段调度，分别受
+max_num_seqs 与 max_num_batched_tokens 约束。
+
+【chunked prefill】超长 prefill 会独占整轮调度、让 decode 长时间饿死，
+拖垮整体吞吐。把长 prefill 拆成多轮、与 decode 交错执行，是 vLLM
+PagedAttention v2 引入的关键优化。本实现只允许对排在最前的序列拆块，
+避免整批被切碎。
+
+【抢占（Preemption）】decode 阶段块不足时，把某些序列踢回 waiting 并释放
+其 KV cache，腾出空间。真实 vLLM 还支持"换出到 CPU（swap）"，本实现
+只保留了最简单的重算式抢占（preempt 后从头重算）。
 """
 from collections import deque
 

@@ -1,7 +1,18 @@
 """Qwen3 模型结构（含张量并行分片）。
 
-packed_modules_mapping 描述权重合并映射：加载权重时把 q/k/v_proj 写进
-qkv_proj 的对应分片，gate/up_proj 写进 gate_up_proj，由 loader.py 使用。
+【模型结构】Qwen3 是标准 decoder-only Transformer：Embedding → N 层
+（RMSNorm → Attention → RMSNorm → MLP）→ 末尾 RMSNorm → LM Head。
+三个值得注意的细节：
+1. QKV 合并（qkv_proj）与 Gate/Up 合并（gate_up_proj）：一次 GEMM 出
+   多个投影结果，减少 kernel 次数（见 layers/linear.py 的 packing）；
+2. QK-Norm：无 bias 的注意力在 Q/K 上加一层 RMSNorm（Qwen3 的 per-head
+   norm 技巧，提升训练稳定性）；
+3. 残差流（residual stream）：每层输出与输入相加后传给下一层，第一层
+   residual 为空，由 forward 首层初始化。
+
+【权重加载】packed_modules_mapping 描述权重合并映射：加载权重时把原始的
+q/k/v_proj 写进 qkv_proj 的对应分片，gate/up_proj 写进 gate_up_proj，
+由 utils/loader.py 使用。
 """
 import torch
 from torch import nn
@@ -191,6 +202,9 @@ class Qwen3Model(nn.Module):
 
 
 class Qwen3ForCausalLM(nn.Module):
+    # 【权重打包映射】加载权重时把原始 q/k/v_proj 写进 qkv_proj 的对应
+    # 分片（"q"/"k"/"v"），gate/up_proj 写进 gate_up_proj（分片 0/1）。
+    # 这让前向里原本三次 GEMM（q/k/v）变成一次，是推理优化的常规手段。
     packed_modules_mapping = {
         "q_proj": ("qkv_proj", "q"),
         "k_proj": ("qkv_proj", "k"),
@@ -206,7 +220,8 @@ class Qwen3ForCausalLM(nn.Module):
         super().__init__()
         self.model = Qwen3Model(config)
         self.lm_head = ParallelLMHead(config.vocab_size, config.hidden_size)
-        # tie_word_embeddings：共享 embedding 与 lm_head 权重
+        # 【权重绑定】tie_word_embeddings=True 时 embedding 与 lm_head
+        # 共享同一份权重（Qwen 默认开启），减少参数量、省显存。
         if config.tie_word_embeddings:
             self.lm_head.weight.data = self.model.embed_tokens.weight.data
 

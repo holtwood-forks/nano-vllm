@@ -1,7 +1,16 @@
-"""温度采样。
+"""温度采样（Gumbel 技巧，推理流水线的最后一环）。
 
-用 Gumbel 技巧实现：logits 除以温度后加 Gumbel 噪声再取 argmax，
-等价于从 softmax 分布中采样，且无需显式构造分布对象。
+【为什么用 Gumbel 而不是 multinomial】朴素做法：softmax 得概率分布后调用
+torch.multinomial，需要额外构造分布对象且带随机状态。Gumbel-max 定理说：
+argmax_i(log p_i + g_i)（g_i 为 Gumbel 噪声）服从分布 p——"噪声 + argmax"
+与"按概率采样"数学等价。而 Gumbel 噪声 g = -log E（E ~ Exp(1)），所以
+log p + g = log(p/E)，取 argmax 等价于 argmax(p/E)。本实现正是这么做的：
+softmax 后除以 Exp(1) 噪声再 argmax，一次张量运算完成采样，无分支、
+天然兼容 CUDA Graph。
+
+【temperature 的作用】logits 除以 temperature 再 softmax：t 越小分布越
+尖锐（趋于贪心），t 越大越均匀。t=0 时除零无定义，这就是 SamplingParams
+禁止贪心采样的原因。
 """
 import torch
 from torch import nn

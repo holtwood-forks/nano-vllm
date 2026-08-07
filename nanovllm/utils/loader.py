@@ -1,7 +1,11 @@
 """从 safetensors 文件加载模型权重。
 
-支持 packed_modules_mapping：把原始的独立权重（如 q_proj / gate_proj）
-按映射合并写入合并后的参数（如 qkv_proj / gate_up_proj）的对应分片。
+【权重打包（weight packing）】HF 官方权重是"按算子分开存"的（q_proj /
+k_proj / v_proj、gate_proj / up_proj 各自独立）。推理引擎为了减少 GEMM
+次数，会在内存里把它们合并成一个大参数（qkv_proj、gate_up_proj）。
+加载时就按 packed_modules_mapping 这份映射，把每个原始权重切分后写入
+合并参数的对应位置。每个参数上挂的 weight_loader 负责"怎么写"，
+TP 场景下还包含按 rank 切分的逻辑（见 layers/linear.py）。
 """
 import os
 from glob import glob

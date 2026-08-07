@@ -1,8 +1,21 @@
-"""注意力层：KV cache 写入 + flash-attn 前向。
+"""注意力层：KV cache 写入 + flash-attn 前向（推理优化的核心位置）。
 
-K/V 先用 Triton kernel 按 slot_mapping 写入 KV cache，再按阶段选择：
-prefill 用 flash_attn_varlen_func（支持不同序列长度与前缀缓存），
-decode 用 flash_attn_with_kvcache（直接读 cache，每步只算 1 个新位置）。
+【flash-attn 解决什么问题】朴素注意力要物化完整的 N×N 注意力矩阵
+（显存 O(N²)），对长上下文是灾难。flash attention 把计算分块、用
+online softmax 重标定，中间矩阵不落 HBM，显存降到 O(N) 且更充分地利用
+SRAM，同时与标准 softmax 注意力结果数学等价。这里直接用 flash_attn
+库——工业界（vLLM / SGLang / TensorRT-LLM）同样依赖它。
+
+【prefill 与 decode 走两条路径的原因】
+- prefill：一次算整段输入的自注意力，序列长短不一，用
+  flash_attn_varlen_func，以 cu_seqlens 标记每条序列的边界；
+- decode：新位置的 Q 与 cache 中全部历史 K/V 做注意力，用
+  flash_attn_with_kvcache，按块表直接索引 cache，每步只做 O(1) 增量。
+两者都服务于"一次调用处理一批序列"的连续批处理场景。
+
+【KV cache 写入】K/V 算出来后先由 Triton kernel 按 slot_mapping 拷进
+cache 的物理槽位，decode 路径后续直接读 cache。前缀缓存命中时
+（block_tables 非空），K/V 甚至直接用 cache 里的共享前缀。
 """
 import torch
 from torch import nn

@@ -1,8 +1,24 @@
-"""KV cache 块管理器 + 前缀缓存。
+"""KV cache 块管理器 + 前缀缓存（PagedAttention 的核心，AI Infra 必考）。
 
-以固定大小的块为单位分配/释放 KV cache，并用哈希实现前缀缓存（prefix
-caching）：内容相同的前缀块可被多个序列共享，命中缓存的块直接复用，
-只需为不重复的后缀分配新块。
+【为什么用"块"而不是连续显存】
+自回归解码时每条序列长度动态增长。若给每条序列预留一整段连续显存：
+预留多了浪费（长尾分布下大部分序列用不满），预留少了放不下（OOM）。
+PagedAttention 借鉴操作系统分页思想：把 KV cache 切成固定大小的小块
+（此处 256 token/块），按需分配、按序列维护块表，逻辑连续、物理散落。
+这是 vLLM 的核心创新，也是"PagedAttention 与朴素实现有何区别"这类
+面试题的标准答案。
+
+【前缀缓存（Prefix Caching）】
+多条请求常共享相同前缀（system prompt、few-shot 示例、RAG 检索文档），
+这些前缀块的注意力结果可以复用。实现：对每块内容连同前缀哈希做 xxhash
+指纹，命中缓存即共享该块（引用计数 +1），只需为不重复的后缀分配新块。
+以"token 内容"为键，因此只对无状态生成安全（前缀相同即可命中）。
+
+【对应到真实 vLLM】
+- 本文件 ≈ vLLM 的 prefix_caching 版 BlockAllocator；
+- block_table ≈ vLLM 的 BlockTable；
+- 块大小是工程权衡：块越大 slot_mapping 越短，但内存碎片与尾部浪费
+  越明显（本实现固定 256，真实 vLLM 可配置）。
 """
 from collections import deque
 import xxhash

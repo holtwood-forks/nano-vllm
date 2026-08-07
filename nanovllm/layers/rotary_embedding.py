@@ -1,7 +1,12 @@
 """RoPE 旋转位置编码。
 
-预计算所有位置上的 cos/sin 缓存（形状 [max_pos, 1, 2*head_dim]），
-前向时按 positions 索引即可，避免每个 step 重复计算三角函数。
+【原理】把 Q/K 的向量按位置施加一个"旋转"，两个位置的相对距离直接决定
+它们旋转角度的夹角，使注意力分数天然携带相对位置信息，无需额外的位置
+embedding。数学上等价于对二维子空间做复数乘法（这里用实数等价形式实现）。
+
+【为什么预计算缓存】sin/cos 只依赖绝对位置、与输入无关。一次性算好
+[max_pos, 1, 2*head_dim] 的缓存表，decode 每步按 positions 查表即可，
+避免每步重复算三角函数（三角函数在 GPU 上很贵）。
 """
 from functools import lru_cache
 import torch

@@ -1,9 +1,19 @@
-"""模型执行器。
+"""模型执行器：前向 + KV cache 分配 + CUDA Graph（推理性能的核心）。
 
-负责：加载权重、分配 KV cache、执行前向与采样。张量并行时 rank>0 的执行器
-跑在子进程中，通过共享内存接收 rank0 下发的命令（含 pickle 序列化后的
-Sequence 列表）。CUDA Graph 模式把 decode 阶段的模型前向固化成 graph，
-跳过 kernel 启动开销。
+【CUDA Graph 解决什么问题】
+GPU kernel 的启动有固定开销（CPU 下发指令、同步）。decode 阶段每步都是
+小 batch 的轻量 kernel，启动开销占比极高。CUDA Graph 在捕获阶段录制一串
+kernel 及其依赖，之后每次只需一次 graph launch 即可重放整串，把启动开销
+摊薄到几乎为零（vLLM、TensorRT-LLM 都靠它压 decode 延迟）。
+代价：捕获时所有张量形状必须固定——这正是 utils/context.py 用全局
+上下文传动态参数的原因。
+
+【TP 进程模型】rank>0 的执行器在独立子进程里等命令：rank0 把
+(方法名, 参数) pickle 进共享内存并置事件，子进程读到后执行。
+模型权重各进程各自加载，NCCL 只做张量并行通信。
+
+【执行路径】run() 按阶段选择 prepare_prefill / prepare_decode 组装输入，
+run_model 决定走 CUDA Graph 还是普通前向，采样只在 rank0 做。
 """
 import pickle
 import torch
@@ -115,7 +125,12 @@ class ModelRunner:
     def allocate_kv_cache(self):
         config = self.config
         hf_config = config.hf_config
-        # 用"目标显存占用 - 已用 - 峰值 + 当前"估算可分配给 KV cache 的字节数
+        # 【KV cache 显存估算——AI Infra 面试经典题】
+        # 单个 token 的 KV cache 占用 = 2(K、V) × 层数 × 每层 KV 头数 × head_dim × dtype 字节；
+        # 本层算出的 block_bytes 就是"一个块"的占用。
+        # 总可用 = 目标占用率 × 总显存 - 模型权重等常驻 - (预热峰值 - 当前占用)，
+        # 其中"峰值 - 当前"是 warmup 前向临时分配、之后会回收的显存，可复用给 KV cache。
+        # 算出块数后一次性分配整块 KV cache，避免运行期碎片化 OOM。
         free, total = torch.cuda.mem_get_info()
         used = total - free
         peak = torch.cuda.memory_stats()["allocated_bytes.all.peak"]
@@ -245,8 +260,13 @@ class ModelRunner:
 
     @torch.inference_mode()
     def capture_cudagraph(self):
-        # 按 batch 大小（1/2/4/8/16/.../max_bs）各捕获一张 graph。
-        # 捕获前用该尺寸预热一次，让内存分配就绪，避免捕获时触发额外分配
+        # 【CUDA Graph 捕获流程】
+        # 1. 按 batch 大小（1/2/4/8/16/.../max_bs）各捕获一张 graph，
+        #    运行时向上取整选一张（graph_bs 中 >= 实际 bs 的最小值）；
+        # 2. 每个尺寸先真实前向"预热"一次，让显存分配与 kernel 选择就绪，
+        #    否则捕获阶段会因触发新的显存分配而失败；
+        # 3. 在 torch.cuda.graph() 上下文里重跑一次，录制 kernel 序列；
+        # 4. 之后运行只需把输入拷进固定缓冲区、填好上下文，再 graph.replay()。
         config = self.config
         hf_config = config.hf_config
         max_bs = min(self.config.max_num_seqs, 512)

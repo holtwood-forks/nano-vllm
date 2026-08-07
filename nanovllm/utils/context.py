@@ -1,8 +1,13 @@
 """全局上下文对象。
 
-CUDA Graph 捕获时所有输入形状必须固定，因此引擎把每次前向的动态形状
-（cu_seqlens、slot_mapping、block_tables 等）先写进这个全局 Context，
-再在 run 前后 set/reset，避免把这些张量作为函数参数传入模型。
+【为什么用全局变量传参】CUDA Graph 捕获要求模型 forward 的输入输出形状
+完全固定，否则无法复用已录制的 kernel 序列。而每次前向的形状是动态的
+（batch 大小、序列长度都在变），又不能把动态张量直接作为参数传进模型
+——forward 的签名固定为 (input_ids, positions)。解法：引擎先把动态信息
+（cu_seqlens、slot_mapping、block_tables 等）写进全局 Context，模型内部
+通过 get_context() 读取，run 结束后 reset。
+工业界同样用类似手法：vLLM 的 context 转发机制也是为了配合 CUDA Graph
+与连续批处理。
 """
 from dataclasses import dataclass
 import torch

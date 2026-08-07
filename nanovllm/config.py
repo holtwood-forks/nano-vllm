@@ -1,8 +1,14 @@
 """引擎运行配置。
 
-集中管理引擎运行所需的全部参数。其中 kvcache_block_size 表示 KV cache
-的一个块能容纳的 token 数，num_kvcache_blocks 默认 -1 表示按显存自动计算
-（见 model_runner.allocate_kv_cache）。
+集中管理引擎运行所需的全部参数。几个关键参数对应的工程权衡：
+- max_num_batched_tokens：单轮 prefill 允许的最大 token 数，决定
+  chunked prefill 的拆分粒度，也直接影响显存峰值；
+- gpu_memory_utilization：留给 KV cache 的显存比例。越大能并发的序列
+  越多，但留给权重/激活的余量越小，有 OOM 风险；
+- kvcache_block_size：KV cache 块大小（token 数）。块越大 slot_mapping
+  越短，但内存碎片与尾部浪费越明显；
+- num_kvcache_blocks 默认 -1 表示按显存自动计算
+  （见 model_runner.allocate_kv_cache）。
 """
 import os
 from dataclasses import dataclass
